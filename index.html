@@ -1,0 +1,330 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BLOCK MASTER</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#101322;color:white;
+ font-family:Arial,sans-serif;text-align:center;
+ min-height:100vh;padding:20px 10px;
+}
+h1{color:#65e6ff;letter-spacing:5px;margin:10px}
+.subtitle{color:#9da9c8;margin-bottom:18px}
+.game{
+ display:flex;justify-content:center;align-items:flex-start;
+ gap:18px;flex-wrap:wrap;
+}
+canvas{
+ background:#090d19;border:3px solid #35446a;
+ border-radius:7px;width:min(300px,76vw);
+ height:auto;
+}
+.panel{
+ width:125px;text-align:left;
+}
+.info{
+ background:#202942;padding:12px;
+ border-radius:10px;margin-bottom:12px;
+}
+.info small{color:#aab8da}
+.value{font-size:24px;color:#65e6ff;font-weight:bold}
+button{
+ background:#536dfe;color:white;border:0;
+ border-radius:9px;padding:12px 17px;
+ font-size:15px;font-weight:bold;cursor:pointer;
+ margin:5px;
+}
+button:active{transform:scale(.95)}
+.controls{
+ display:grid;grid-template-columns:repeat(3,65px);
+ gap:8px;justify-content:center;margin:18px auto;
+}
+.controls button{height:48px;padding:5px;font-size:20px}
+.help{color:#aab8c9;font-size:12px;line-height:1.8}
+</style>
+</head>
+<body>
+
+<h1>BLOCK MASTER</h1>
+<div class="subtitle">FALLING BLOCK PUZZLE</div>
+
+<div class="game">
+ <canvas id="board" width="300" height="600"></canvas>
+ <div class="panel">
+  <div class="info">
+   <small>SCORE</small>
+   <div class="value" id="score">0</div>
+  </div>
+  <div class="info">
+   <small>LEVEL</small>
+   <div class="value" id="level">1</div>
+  </div>
+  <div class="info">
+   <small>LINES</small>
+   <div class="value" id="lines">0</div>
+  </div>
+  <div class="info">
+   <small>NEXT</small>
+   <canvas id="next" width="100" height="100"></canvas>
+  </div>
+  <button onclick="startGame()">RESTART</button>
+  <div class="help">
+   ← → 移動<br>
+   ↑ 回転<br>
+   ↓ 下降<br>
+   SPACE 高速落下<br>
+   P 一時停止
+  </div>
+ </div>
+</div>
+
+<div class="controls">
+ <span></span>
+ <button onclick="rotate()">↻</button>
+ <span></span>
+ <button onclick="move(-1)">←</button>
+ <button onclick="drop()">↓</button>
+ <button onclick="move(1)">→</button>
+ <button style="grid-column:1/4" onclick="hardDrop()">高速落下</button>
+</div>
+
+<div id="message">STARTを押してゲーム開始！</div>
+<button onclick="startGame()">GAME START</button>
+
+<script>
+const canvas=document.getElementById("board");
+const ctx=canvas.getContext("2d");
+const nextCanvas=document.getElementById("next");
+const nctx=nextCanvas.getContext("2d");
+
+const COLS=10, ROWS=20, SIZE=30;
+
+const shapes=[
+ {color:"#36d9ff",m:[[1,1,1,1]]},
+ {color:"#5478ff",m:[[1,0,0],[1,1,1]]},
+ {color:"#ffad42",m:[[0,0,1],[1,1,1]]},
+ {color:"#ffe14b",m:[[1,1],[1,1]]},
+ {color:"#54ed9a",m:[[0,1,1],[1,1,0]]},
+ {color:"#c56cff",m:[[0,1,0],[1,1,1]]},
+ {color:"#ff6388",m:[[1,1,0],[0,1,1]]}
+];
+
+let board,piece,nextPiece;
+let score=0,lines=0,level=1;
+let running=false,paused=false,gameOver=false;
+let last=0,dropCounter=0,animation=0;
+
+function randomPiece(){
+ const s=shapes[Math.floor(Math.random()*shapes.length)];
+ return {
+  matrix:s.m.map(r=>[...r]),
+  color:s.color,
+  x:3,y:0
+ };
+}
+
+function startGame(){
+ cancelAnimationFrame(animation);
+ board=Array.from({length:ROWS},()=>Array(COLS).fill(null));
+ score=0;lines=0;level=1;
+ piece=randomPiece();
+ nextPiece=randomPiece();
+ running=true;paused=false;gameOver=false;
+ last=0;dropCounter=0;
+ document.getElementById("message").textContent="GOOD LUCK!";
+ updateInfo();draw();
+ animation=requestAnimationFrame(loop);
+}
+
+function collide(p){
+ for(let y=0;y<p.matrix.length;y++){
+  for(let x=0;x<p.matrix[y].length;x++){
+   if(!p.matrix[y][x])continue;
+   let nx=p.x+x,ny=p.y+y;
+   if(nx<0||nx>=COLS||ny>=ROWS)return true;
+   if(ny>=0&&board[ny][nx])return true;
+  }
+ }
+ return false;
+}
+
+function move(dir){
+ if(!running||paused||gameOver)return;
+ piece.x+=dir;
+ if(collide(piece))piece.x-=dir;
+ draw();
+}
+
+function rotate(){
+ if(!running||paused||gameOver)return;
+ const old=piece.matrix;
+ const rotated=old[0].map((_,i)=>
+  old.map(row=>row[i]).reverse()
+ );
+ piece.matrix=rotated;
+ if(collide(piece)){
+  piece.matrix=old;
+ }else{
+  draw();
+ }
+}
+
+function lockPiece(){
+ piece.matrix.forEach((row,y)=>{
+  row.forEach((v,x)=>{
+   if(v&&piece.y+y>=0)
+    board[piece.y+y][piece.x+x]=piece.color;
+  });
+ });
+
+ let cleared=0;
+ for(let y=ROWS-1;y>=0;y--){
+  if(board[y].every(cell=>cell)){
+   board.splice(y,1);
+   board.unshift(Array(COLS).fill(null));
+   cleared++;y++;
+  }
+ }
+ if(cleared){
+  const points=[0,100,300,500,800];
+  score+=points[cleared]*level;
+  lines+=cleared;
+  level=Math.floor(lines/10)+1;
+ }
+ piece=nextPiece;
+ piece.x=3;piece.y=0;
+ nextPiece=randomPiece();
+ if(collide(piece)){
+  gameOver=true;
+  running=false;
+  document.getElementById("message").textContent=
+   "GAME OVER! SCORE: "+score;
+ }
+ updateInfo();
+}
+
+function drop(){
+ if(!running||paused||gameOver)return;
+ piece.y++;
+ if(collide(piece)){
+  piece.y--;
+  lockPiece();
+ }
+ dropCounter=0;
+ draw();
+}
+
+function hardDrop(){
+ if(!running||paused||gameOver)return;
+ while(!collide({...piece,y:piece.y+1})){
+  piece.y++;
+  score+=2;
+ }
+ lockPiece();
+ draw();
+}
+
+function pause(){
+ if(!running||gameOver)return;
+ paused=!paused;
+ document.getElementById("message").textContent=
+  paused?"PAUSED":"GAME START";
+ if(!paused){
+  last=0;
+  animation=requestAnimationFrame(loop);
+ }else{
+  cancelAnimationFrame(animation);
+  draw();
+ }
+}
+
+function updateInfo(){
+ document.getElementById("score").textContent=score;
+ document.getElementById("level").textContent=level;
+ document.getElementById("lines").textContent=lines;
+}
+
+function drawCell(context,x,y,color,size){
+ context.fillStyle=color;
+ context.fillRect(x*size+1,y*size+1,size-2,size-2);
+ context.fillStyle="rgba(255,255,255,.18)";
+ context.fillRect(x*size+3,y*size+3,size-6,3);
+ context.strokeStyle="rgba(0,0,0,.25)";
+ context.strokeRect(x*size+1,y*size+1,size-2,size-2);
+}
+
+function draw(){
+ ctx.fillStyle="#090d19";
+ ctx.fillRect(0,0,canvas.width,canvas.height);
+
+ ctx.strokeStyle="#202b43";
+ for(let x=0;x<=COLS;x++){
+  ctx.beginPath();
+  ctx.moveTo(x*SIZE,0);
+  ctx.lineTo(x*SIZE,600);
+  ctx.stroke();
+ }
+ for(let y=0;y<=ROWS;y++){
+  ctx.beginPath();
+  ctx.moveTo(0,y*SIZE);
+  ctx.lineTo(300,y*SIZE);
+  ctx.stroke();
+ }
+
+ board.forEach((row,y)=>row.forEach((color,x)=>{
+  if(color)drawCell(ctx,x,y,color,SIZE);
+ }));
+
+ if(piece){
+  piece.matrix.forEach((row,y)=>row.forEach((v,x)=>{
+   if(v&&piece.y+y>=0)
+    drawCell(ctx,piece.x+x,piece.y+y,piece.color,SIZE);
+  }));
+ }
+
+ nctx.fillStyle="#090d19";
+ nctx.fillRect(0,0,100,100);
+ if(nextPiece){
+  const m=nextPiece.matrix;
+  const ox=(100-m[0].length*20)/2;
+  const oy=(100-m.length*20)/2;
+  m.forEach((row,y)=>row.forEach((v,x)=>{
+   if(v){
+    nctx.fillStyle=nextPiece.color;
+    nctx.fillRect(ox+x*20+1,oy+y*20+1,18,18);
+   }
+  }));
+ }
+}
+
+function loop(time=0){
+ if(!running||paused||gameOver)return;
+ const delta=time-last;
+ last=time;
+ dropCounter+=delta;
+ const speed=Math.max(90,800-(level-1)*65);
+ if(dropCounter>speed)drop();
+ draw();
+ animation=requestAnimationFrame(loop);
+}
+
+document.addEventListener("keydown",e=>{
+ if(["ArrowLeft","ArrowRight","ArrowDown","ArrowUp"," "].includes(e.key))
+  e.preventDefault();
+
+ if(e.key==="ArrowLeft")move(-1);
+ if(e.key==="ArrowRight")move(1);
+ if(e.key==="ArrowUp")rotate();
+ if(e.key==="ArrowDown")drop();
+ if(e.key===" ")hardDrop();
+ if(e.key.toLowerCase()==="p")pause();
+});
+
+draw();
+</script>
+</body>
+</html>
